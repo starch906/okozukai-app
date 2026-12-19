@@ -45,6 +45,13 @@ label.field{display:grid;gap:5px;color:#7e7280;font-size:.9rem;margin:10px 0}inp
 <button id="clearAllBtn" class="smallbtn" style="color:#b34f77;border-color:#e9cbd9;width:100%;padding:12px">すべてのデータを消去する</button>
 </section>
 <section class="section">
+<h2>残高を設定する</h2>
+<p style="font-size:.9rem;color:#8a7d89;line-height:1.7">このお小遣い帳を使い始める時点で持っている金額を設定します。収入としては集計されず、現在の残高にだけ反映されます。</p>
+<label class="field">残高（円）<input id="openingBalanceInput" type="number" min="0" step="1" placeholder="例：5000"></label>
+<button id="saveOpeningBalance" class="save" type="button" style="width:100%;border-radius:10px;padding:11px">残高を保存する</button>
+<p id="openingBalanceStatus" style="font-size:.82rem;color:#8a7d89;margin:9px 0 0"></p>
+</section>
+<section class="section">
 <h2>保存について</h2>
 <p style="font-size:.88rem;color:#8a7d89;line-height:1.7;margin:0">記録はこのブラウザ内に保存されます。別の端末とは自動同期されません。機種変更やブラウザのデータ消去に備えて、定期的にバックアップを書き出してね。</p>
 </section>
@@ -63,6 +70,7 @@ const yen=n=>"¥"+Number(n||0).toLocaleString("ja-JP");
 const monthNow=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")};
 const localDateTime=()=>{const d=new Date(Date.now()-new Date().getTimezoneOffset()*60000);return d.toISOString().slice(0,16)};
 let entries=[];try{entries=JSON.parse(localStorage.getItem("okozukai_entries_v2")||"[]")}catch(e){entries=[]}
+let openingBalance=0;try{openingBalance=Math.max(0,Number(localStorage.getItem("okozukai_opening_balance")||0)||0)}catch(e){openingBalance=0}
 let current={type:"expense",category:"other"};const $=id=>document.getElementById(id);
 $("filterMonth").value=monthNow();
 function monthKey(e){return (e.date||e.boughtAt||"").slice(0,7)}
@@ -71,7 +79,9 @@ function persist(){localStorage.setItem("okozukai_entries_v2",JSON.stringify(ent
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function recordHTML(e){const cat=cats.find(c=>c[0]===e.category)||cats[5],dt=e.boughtAt?new Date(e.boughtAt):new Date((e.date||"")+"T12:00:00"),ds=isNaN(dt.getTime())?(e.date||"日時不明"):dt.toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});return `<div class="record"><span class="emoji">${e.type==="income"?"💰":cat[1]}</span><div class="detail"><strong>${e.type==="income"?"収入":cat[2]}${e.memo?"・"+esc(e.memo):""}</strong><small>${ds}</small></div><span class="val">${e.type==="income"?"+":"−"}${yen(e.amount)}</span><div class="record-actions"><button data-edit="${e.id}">編集</button><button class="delete" data-delete="${e.id}">削除</button></div></div>`}
 function render(){
- const m=monthNow(),exp=sum("expense",m),inc=sum("income",m);$("allBalance").textContent=yen(sum("income")-sum("expense"));$("monthExpense").textContent=yen(exp);$("monthIncome").textContent=yen(inc);
+ const m=monthNow(),exp=sum("expense",m),inc=sum("income",m);$("allBalance").textContent=yen(openingBalance+sum("income")-sum("expense"));$("monthExpense").textContent=yen(exp);$("monthIncome").textContent=yen(inc);
+ if($("openingBalanceInput")&&!$("openingBalanceInput").matches(":focus"))$("openingBalanceInput").value=String(openingBalance);
+ if($("openingBalanceStatus"))$("openingBalanceStatus").textContent="現在の設定額："+yen(openingBalance);
  $("categories").innerHTML=cats.map(([id,emoji,name])=>`<button class="cat" data-cat="${id}"><span>${emoji}</span><strong>${name}</strong></button>`).join("");document.querySelectorAll("[data-cat]").forEach(b=>b.addEventListener("click",()=>openEntry("expense",b.dataset.cat)));
  const cm=$("filterMonth").value;const cexp=sum("expense",cm),cinc=sum("income",cm);$("selectedExpense").textContent=yen(cexp);$("selectedIncome").textContent=yen(cinc);$("genreTotal").textContent="（"+yen(cexp)+"）";
  const totals=cats.map(c=>({...c,total:entries.filter(e=>e.type==="expense"&&e.category===c[0]&&monthKey(e)===cm).reduce((s,e)=>s+Number(e.amount||0),0)})),max=Math.max(1,...totals.map(x=>x.total));
@@ -93,13 +103,23 @@ $("entryForm").addEventListener("submit",e=>{e.preventDefault();const amount=Num
 $("filterMonth").addEventListener("change",render);
 function setPage(page){["home","record","data"].forEach(p=>{$(p+"Page").classList.toggle("active",page===p);$(p+"Tab").classList.toggle("active",page===p)})}
 $("homeTab").addEventListener("click",()=>setPage("home"));$("recordTab").addEventListener("click",()=>setPage("record"));$("dataTab").addEventListener("click",()=>setPage("data"));
-$("exportBtn").addEventListener("click",()=>{const blob=new Blob([JSON.stringify(entries,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="okozukai-data.json";a.click();URL.revokeObjectURL(url)});
-$("importFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;try{const data=JSON.parse(await f.text());if(!Array.isArray(data))throw Error();if(confirm("読み込んだデータで現在の記録を置き換える？")){entries=data;persist()}}catch(err){alert("読み込めないファイルです")}e.target.value=""});
+$("saveOpeningBalance").addEventListener("click",()=>{
+ const value=Number($("openingBalanceInput").value);
+ if(!Number.isFinite(value)||value<0||!Number.isInteger(value)){alert("0以上の整数で入力してね。");return}
+ openingBalance=value;
+ localStorage.setItem("okozukai_opening_balance",String(openingBalance));
+ render();
+ alert("残高を保存したよ。");
+});
+$("exportBtn").addEventListener("click",()=>{const backup={openingBalance,entries};const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="okozukai-data.json";a.click();URL.revokeObjectURL(url)});
+$("importFile").addEventListener("change",async e=>{const f=e.target.files[0];if(!f)return;try{const data=JSON.parse(await f.text());let importedEntries,importedBalance=0;if(Array.isArray(data)){importedEntries=data}else if(data&&Array.isArray(data.entries)){importedEntries=data.entries;importedBalance=Math.max(0,Number(data.openingBalance)||0)}else{throw Error()}if(confirm("読み込んだデータで現在の記録と開始時残高を置き換える？")){entries=importedEntries;openingBalance=importedBalance;localStorage.setItem("okozukai_opening_balance",String(openingBalance));persist()}}catch(err){alert("読み込めないファイルです")}e.target.value=""});
 
 $("clearAllBtn").addEventListener("click",()=>{
  if(confirm("すべての記録を消去します。この操作は元に戻せません。本当に消しますか？")){
   entries=[];
   localStorage.removeItem("okozukai_entries_v2");
+  localStorage.removeItem("okozukai_opening_balance");
+  openingBalance=0;
   render();
   alert("すべての記録を消去しました。");
  }
